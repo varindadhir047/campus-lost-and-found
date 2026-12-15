@@ -190,6 +190,70 @@
             <span class="char-count"><b id="charCount">0</b>/420</span>
           </label>
 
+<!-- ITEM PHOTO -->
+<div class="photo-upload-section">
+  <label>Item photo (optional)</label>
+
+  <div class="photo-buttons">
+    
+<button type="button" id="openCameraBtn" class="photo-btn">
+  📷 Take Photo
+</button>
+
+
+    <label for="itemPhoto" class="photo-btn">
+      🖼️ Upload Photo
+    </label>
+  </div>
+
+  
+
+
+  <!-- Choose image from gallery -->
+  <input
+    type="file"
+    id="itemPhoto"
+    accept="image/*"
+    hidden
+  >
+
+<!-- LIVE CAMERA PREVIEW -->
+<div id="cameraBox" hidden>
+  <video
+    id="cameraVideo"
+    autoplay
+    playsinline
+    muted
+    style="width:100%; max-width:420px; border-radius:14px; margin-top:14px;"
+  ></video>
+
+  <div style="display:flex; gap:10px; margin-top:10px;">
+    <button type="button" id="capturePhotoBtn" class="photo-btn">
+      📸 Capture Photo
+    </button>
+
+    <button type="button" id="closeCameraBtn" class="photo-btn">
+      ✕ Cancel
+    </button>
+  </div>
+</div>
+
+
+  <!-- Selected image preview -->
+  <div id="photoPreviewBox" hidden>
+    <img
+      id="photoPreview"
+      alt="Selected item photo"
+      style="max-width:220px; border-radius:12px;"
+    >
+
+    <button type="button" id="removePhotoBtn">
+      Remove photo
+    </button>
+  </div>
+</div>
+
+
           <label>Contact preference
             <select id="contact">
               <option>Contact through registered email</option>

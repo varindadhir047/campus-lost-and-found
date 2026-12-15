@@ -27,6 +27,32 @@ const userSchema = new mongoose.Schema(
       type: String,
       enum: ["student", "admin"],
       default: "student"
+    },
+
+    resetOtpHash: {
+      type: String,
+      select: false
+    },
+
+    resetOtpExpires: {
+      type: Date,
+      select: false
+    },
+
+    resetOtpAttempts: {
+      type: Number,
+      default: 0,
+      select: false
+    },
+
+    resetTokenHash: {
+      type: String,
+      select: false
+    },
+
+    resetTokenExpires: {
+      type: Date,
+      select: false
     }
   },
   {

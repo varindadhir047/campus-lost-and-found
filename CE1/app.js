@@ -21,10 +21,40 @@ const ZONE_GROUPS=[
   ["Sports Complex","Hostel A","Hostel B"]
 ];
 
-function getItems(){
-  const data=localStorage.getItem(ITEMS_KEY);
-  return data ? JSON.parse(data) : [];
+
+let cachedItems = [];
+
+function getItems() {
+  return cachedItems;
 }
+
+async function loadItemsFromAPI() {
+  try {
+    const response = await fetch("http://localhost:5001/api/items");
+
+    if (!response.ok) {
+      throw new Error("Failed to load items");
+    }
+
+    const items = await response.json();
+
+    cachedItems = items.map(item => ({
+      ...item,
+      id: item._id,
+      date: item.date ? item.date.slice(0, 10) : "",
+      createdAt: item.createdAt
+        ? new Date(item.createdAt).getTime()
+        : 0
+    }));
+
+    refreshAll();
+    await loadMatchesFromAPI();
+  } catch (error) {
+    console.error("API error:", error);
+    toast("Could not load reports from server.");
+  }
+}
+
 
 function saveItems(items){
   localStorage.setItem(ITEMS_KEY,JSON.stringify(items));
@@ -40,15 +70,20 @@ function getSession(){
   return data ? JSON.parse(data) : null;
 }
 
-const session=getSession();
-if(!session) location.href="index.html";
 
-const currentUsers=getUsers().filter(user=>user.id===session.userId);
-const currentUser=currentUsers[0]||{
-  id:"unknown",
-  name:"Student",
-  email:session.email
+const session = getSession();
+
+if (!session || !session.token || !session.userId) {
+  window.location.replace("index.html");
+  throw new Error("Login required");
+}
+
+const currentUser = {
+  id: session.userId,
+  name: session.name || "Student",
+  email: session.email || ""
 };
+
 
 if($("#userName")){
   $("#userName").textContent=currentUser.name;
@@ -154,7 +189,67 @@ function scorePair(a,b){
   };
 }
 
-function getAllPairs(items=getItems()){
+let backendMatches = [];
+
+async function loadMatchesFromAPI() {
+  try {
+    const items = getItems().filter(
+      item => item.type === "lost" && item.status === "open"
+    );
+
+    const responses = await Promise.all(
+      items.map(item =>
+        fetch(`http://localhost:5001/api/items/${item.id}/matches`)
+      )
+    );
+
+    if (responses.some(response => !response.ok)) {
+      throw new Error("Could not load matches");
+    }
+
+    const results = await Promise.all(
+      responses.map(response => response.json())
+    );
+
+    backendMatches = results.flatMap((matches, index) =>
+      matches.map(match => {
+        const lost = items[index];
+        const found = {
+          ...match.item,
+          id: match.item._id,
+          date: match.item.date
+            ? match.item.date.slice(0, 10)
+            : ""
+        };
+
+        const zoneLevel = zoneGroupLevel(lost.zone, found.zone);
+        const dayDifference = daysBetween(lost.date, found.date);
+
+        return {
+          lost,
+          found,
+          score: match.score,
+          signals: match.signals,
+          zoneLevel,
+          dayDifference
+        };
+      })
+    ).sort((a, b) => b.score - a.score);
+
+    refreshAll();
+  } catch (error) {
+    console.error("Matching API error:", error);
+    toast("Could not load smart matches.");
+  }
+}
+
+
+function getAllPairs(items = null) {
+  if (items === null) {
+    return backendMatches;
+  }
+
+ 
   const lost=items.filter(x=>x.type==="lost"&&x.status==="open");
   const found=items.filter(x=>x.type==="found"&&x.status==="open");
   const pairs=[];
@@ -382,52 +477,99 @@ function updateQuality(){
   }
 }
 
-addEvent("#itemForm","submit",e=>{
+
+
+
+addEvent("#itemForm", "submit", async (e) => {
   e.preventDefault();
 
-  const item={
-    id:"item-"+(getItems().length+1),
-    type:$("#itemType").value,
-    category:$("#category").value,
-    color:$("#color").value,
-    zone:$("#zone").value,
-    date:$("#itemDate").value,
-    title:$("#title").value.trim(),
-    description:$("#description").value.trim(),
-    contact:$("#contact").value,
-    reportedBy:currentUser.id,
-    reporterName:currentUser.name,
-    status:"open",
-    createdAt:getItems().length+1
-  };
+  try {
+    const formData = new FormData();
 
-  const items=getItems();
-  items.unshift(item);
-  saveItems(items);
+    // Report details
+    formData.append("type", $("#itemType").value);
+    formData.append("category", $("#category").value);
+    formData.append("color", $("#color").value);
+    formData.append("zone", $("#zone").value);
+    formData.append("date", $("#itemDate").value);
+    formData.append("title", $("#title").value.trim());
+    formData.append("description", $("#description").value.trim());
+    formData.append("contact", $("#contact").value);
 
-  const ranked=items
-    .filter(x=>x.id!==item.id&&x.type!==item.type&&x.status==="open")
-    .map(x=>({item:x,...scorePair(item,x)}))
-    .sort((a,b)=>b.score-a.score);
+    // Camera or gallery photo
+   
+if (capturedPhoto) {
+  const imageResponse = await fetch(capturedPhoto);
+  const originalBlob = await imageResponse.blob();
 
-  e.target.reset();
-  $("#itemType").value="lost";
+  // Convert image to a supported JPEG format
+  const imageBitmap = await createImageBitmap(originalBlob);
 
-  $$(".type-btn").forEach((btn,index)=>{
-    if(index===0) btn.classList.add("active");
-    else btn.classList.remove("active");
+  const canvas = document.createElement("canvas");
+  canvas.width = imageBitmap.width;
+  canvas.height = imageBitmap.height;
+
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(imageBitmap, 0, 0);
+  imageBitmap.close();
+
+  const jpegBlob = await new Promise((resolve, reject) => {
+    canvas.toBlob(
+      blob => blob ? resolve(blob) : reject(new Error("Photo conversion failed")),
+      "image/jpeg",
+      0.85
+    );
   });
 
-  $("#charCount").textContent="0";
-  updateQuality();
-  refreshAll();
+  formData.append("photo", jpegBlob, "item-photo.jpg");
+}
 
-  if(ranked.length){
-    toast(`Report saved. Best match: ${ranked[0].score}%`);
-    switchView("matches");
-  }else{
-    toast("Report saved. No opposite-type reports yet.");
+
+    // Send report and photo to backend
+    const response = await fetch(
+      "http://localhost:5001/api/items",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${session.token}`
+        },
+        body: formData
+      }
+    );
+
+    const result = await response.json();
+
+    if (!response.ok) {
+      throw new Error(result.message || "Could not save report");
+    }
+
+    // Reset report form
+    e.target.reset();
+    $("#itemType").value = "lost";
+
+    $$(".type-btn").forEach((btn, index) => {
+      btn.classList.toggle("active", index === 0);
+    });
+
+    $("#charCount").textContent = "0";
+
+    // Reset photo preview and camera
+    capturedPhoto = null;
+    $("#photoPreview").removeAttribute("src");
+    $("#photoPreviewBox").hidden = true;
+    stopCamera();
+
+    updateQuality();
+
+    // Refresh reports from MongoDB
+    await loadItemsFromAPI();
+
+    toast("Report and photo saved successfully!");
     switchView("overview");
+
+  } catch (error) {
+    console.error("Report submission error:", error);
+    toast("Error: " + error.message);
   }
 });
 
@@ -449,7 +591,7 @@ function renderOverview(){
   const items=getItems().filter(x=>x.status==="open");
   const lost=items.filter(x=>x.type==="lost").length;
   const found=items.filter(x=>x.type==="found").length;
-  const pairs=getAllPairs(items);
+  const pairs = getAllPairs();
   const high=pairs.filter(x=>x.score>=70).length;
 
   let potential=items.length ? roundNumber((high*2/items.length)*100) : 0;
@@ -483,18 +625,36 @@ function emptyState(title,text){
   </div>`;
 }
 
+
 function itemCard(item,owner=false){
   let controls="";
 
-  if(owner){
+  if(
+    owner &&
+    item.reportedBy &&
+    String(item.reportedBy) === String(currentUser.id)
+  ){
+
     controls=`<div class="owner-actions">
       <button class="delete-report-btn" data-delete-id="${item.id}" type="button">
         Delete report
       </button>
     </div>`;
   }
+   
+   
 
   return `<article class="item-card">
+    
+    ${item.imageUrl ? `
+      <img
+        src="http://localhost:5001${esc(item.imageUrl)}"
+        alt="${esc(item.title)}"
+        class="item-photo"
+        loading="lazy"
+      >
+    ` : ""}
+
     <div class="card-top">
       <div class="item-symbol ${item.type}">${itemIcon(item.category)}</div>
       <span class="type-pill ${item.type}">${item.type}</span>
@@ -536,10 +696,9 @@ function renderBrowse(){
       (!search||text.indexOf(search)>=0)
     );
   });
-
-  $("#browseGrid").innerHTML=items.length
-    ? items.map(itemCard).join("")
-    : emptyState("No matching reports","Try changing your filters or create a new report.");
+$("#browseGrid").innerHTML=items.length
+  ? items.map(itemCard).join("")
+  : emptyState("No matching reports","Try changing your filters or create a new report.");
 }
 
 ["#searchInput","#filterType","#filterCategory","#filterZone"].forEach(selector=>{
@@ -676,35 +835,63 @@ addEvent("#matchModal","click",e=>{
   if(e.target.id==="matchModal") e.currentTarget.classList.add("hidden");
 });
 
-function deleteReport(id){
-  const items=getItems();
-  const found=items.filter(x=>x.id===id);
-  const item=found[0];
 
-  if(!item||item.reportedBy!==currentUser.id){
+async function deleteReport(id) {
+  const item = getItems().find(x => x.id === id);
+
+  if (!item || String(item.reportedBy) !== String(currentUser.id)) {
     toast("You can only delete your own reports.");
     return;
   }
 
-  const ok=confirm(`Delete "${item.title}"?`);
-  if(!ok) return;
+  const ok = confirm(`Delete "${item.title}"?`);
+  if (!ok) return;
 
-  saveItems(items.filter(x=>x.id!==id));
-  refreshAll();
-  toast("Report deleted successfully.");
+  try {
+    const response = await fetch(
+      `http://localhost:5001/api/items/${id}`,
+      {
+        method: "DELETE",
+        headers: {
+          "Authorization": `Bearer ${session.token}`
+        }
+      }
+    );
+
+    const result = await response.json();
+
+    if (!response.ok) {
+      throw new Error(result.message || "Could not delete report");
+    }
+
+    await loadItemsFromAPI();
+    toast("Report deleted successfully.");
+
+  } catch (error) {
+    console.error(error);
+    toast("Error: " + error.message);
+  }
 }
 
-function renderMyReports(){
-  const items=getItems().filter(x=>x.reportedBy===currentUser.id);
 
-  $("#myReportsGrid").innerHTML=items.length
-    ? items.map(x=>itemCard(x,true)).join("")
-    : emptyState("You have not posted yet","Create your first lost or found report.");
 
-  $$(".delete-report-btn").forEach(btn=>{
-    btn.addEventListener("click",()=>deleteReport(btn.dataset.deleteId));
+function renderMyReports() {
+  const items = getItems().filter(
+    x => String(x.reportedBy) === String(currentUser.id)
+  );
+
+  $("#myReportsGrid").innerHTML = items.length
+    ? items.map(x => itemCard(x, true)).join("")
+    : emptyState(
+        "You have not posted yet",
+        "Create your first lost or found report."
+      );
+
+  $$(".delete-report-btn").forEach(btn => {
+    btn.addEventListener("click", () => deleteReport(btn.dataset.deleteId));
   });
 }
+
 
 function refreshAll(){
   renderOverview();
@@ -713,16 +900,40 @@ function refreshAll(){
   renderMyReports();
 }
 
-addEvent("#seedBtn","click",seedData);
+
+
+addEvent("#seedBtn", "click", () => {
+  toast("Demo data is disabled. Please create a real report.");
+});
+
+const seedButton = document.querySelector("#seedBtn");
+
+if (seedButton) {
+  seedButton.style.display = "none";
+}
+
+
 
 addEvent("#logoutBtn","click",()=>{
   localStorage.removeItem(SESSION_KEY);
   location.href="index.html";
 });
 
-function initDate(){
-  if($("#itemDate")) $("#itemDate").value="2026-08-20";
+
+function initDate() {
+  const today = new Date();
+
+  const year = today.getFullYear();
+  const month = String(today.getMonth() + 1).padStart(2, "0");
+  const day = String(today.getDate()).padStart(2, "0");
+
+  const dateInput = document.querySelector("#itemDate");
+
+  if (dateInput) {
+    dateInput.value = `${year}-${month}-${day}`;
+  }
 }
+
 
 populateFilters();
 initDate();
@@ -732,3 +943,118 @@ refreshAll();
 if(!getItems().length){
   toast("Tip: click ✦ in the top bar to load sample demo reports.");
 }
+loadItemsFromAPI();
+
+/* ===== FINDLY LIVE CAMERA ===== */
+
+let cameraStream = null;
+let capturedPhoto = null;
+
+const openCameraBtn = document.getElementById("openCameraBtn");
+const cameraBox = document.getElementById("cameraBox");
+const cameraVideo = document.getElementById("cameraVideo");
+const capturePhotoBtn = document.getElementById("capturePhotoBtn");
+const closeCameraBtn = document.getElementById("closeCameraBtn");
+
+function stopCamera() {
+  if (cameraStream) {
+    cameraStream.getTracks().forEach(track => track.stop());
+    cameraStream = null;
+  }
+
+  if (cameraVideo) cameraVideo.srcObject = null;
+  if (cameraBox) cameraBox.hidden = true;
+}
+
+openCameraBtn?.addEventListener("click", async () => {
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      alert("Camera is not supported in this browser.");
+      return;
+    }
+
+    cameraStream = await navigator.mediaDevices.getUserMedia({
+      video: true,
+      audio: false
+    });
+
+    cameraVideo.srcObject = cameraStream;
+    cameraBox.hidden = false;
+
+    await cameraVideo.play();
+  } catch (error) {
+    console.error("Camera error:", error);
+    stopCamera();
+    alert("Camera access failed. Please allow camera permission.");
+  }
+});
+
+capturePhotoBtn?.addEventListener("click", () => {
+  if (!cameraStream || !cameraVideo.videoWidth) return;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = cameraVideo.videoWidth;
+  canvas.height = cameraVideo.videoHeight;
+
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(cameraVideo, 0, 0);
+
+  capturedPhoto = canvas.toDataURL("image/jpeg", 0.85);
+
+  document.getElementById("photoPreview").src = capturedPhoto;
+  document.getElementById("photoPreviewBox").hidden = false;
+
+  stopCamera();
+});
+
+closeCameraBtn?.addEventListener("click", stopCamera);
+
+document.getElementById("removePhotoBtn")?.addEventListener("click", () => {
+  capturedPhoto = null;
+  document.getElementById("photoPreview").removeAttribute("src");
+  document.getElementById("photoPreviewBox").hidden = true;
+
+  const uploadInput = document.getElementById("itemPhoto");
+  if (uploadInput) uploadInput.value = "";
+});
+
+window.addEventListener("pagehide", stopCamera);
+
+/* ===== FINDLY UPLOAD PHOTO PREVIEW ===== */
+
+const itemPhotoInput = document.getElementById("itemPhoto");
+const photoPreview = document.getElementById("photoPreview");
+const photoPreviewBox = document.getElementById("photoPreviewBox");
+
+itemPhotoInput?.addEventListener("change", () => {
+  const file = itemPhotoInput.files?.[0];
+
+  if (!file) return;
+
+  // Only allow images
+  if (!file.type.startsWith("image/")) {
+    alert("Please select an image file.");
+    itemPhotoInput.value = "";
+    return;
+  }
+
+  // Maximum 5 MB
+  if (file.size > 5 * 1024 * 1024) {
+    alert("Image must be smaller than 5 MB.");
+    itemPhotoInput.value = "";
+    return;
+  }
+
+  const reader = new FileReader();
+
+  reader.onload = () => {
+    capturedPhoto = reader.result;
+
+    photoPreview.src = capturedPhoto;
+    photoPreviewBox.hidden = false;
+
+    stopCamera();
+  };
+
+  reader.readAsDataURL(file);
+});

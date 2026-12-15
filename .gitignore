@@ -2,9 +2,17 @@
 # Secret environment variables
 .env
 .env.*
+!.env.example
 
 # Installed Node.js packages
 node_modules/
+
+# Production build
+dist/
+build/
+
+# Uploaded user images
+uploads/
 
 # Logs
 *.log
